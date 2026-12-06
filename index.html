@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BlindRun - Chat decides</title>
+<style>
+  :root { --bg:#14110f; --fg:#f2e9dc; --dim:#9a8f80; --yes:#3f9b4f; --no:#b0382f; --sel:#f2c14e; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:var(--bg); color:var(--fg); font-family:system-ui,Segoe UI,Roboto,sans-serif; }
+  main { width:100%; max-width:420px; padding:24px; text-align:center; }
+  h1 { margin:0 0 4px; letter-spacing:.08em; }
+  .q { font-size:1.25rem; margin:8px 0 24px; }
+  .btns { display:flex; gap:12px; }
+  button { flex:1; padding:28px 0; font-size:1.6rem; font-weight:700; color:#fff; border:3px solid transparent;
+           border-radius:14px; cursor:pointer; }
+  #yes { background:var(--yes); } #no { background:var(--no); }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  button.sel { border-color:var(--sel); box-shadow:0 0 0 3px rgba(242,193,78,.35); }
+  #status { margin:20px 0 4px; min-height:3em; }
+  .small { color:var(--dim); font-size:.85rem; }
+  #ad-slot { margin-top:24px; min-height:90px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>BLINDRUN</h1>
+  <p class="q">Should the traps be <b>visible</b>?</p>
+  <div class="btns">
+    <button id="yes" disabled>YES</button>
+    <button id="no" disabled>NO</button>
+  </div>
+  <p id="status">Connecting...</p>
+  <p id="info" class="small"></p>
+  <div id="ad-slot" hidden></div>
+</main>
+
+<script>
+// ====== YAHAN APNA WORKER URL DAALNA ======
+const API = "https://blindrun-vote.voidmarkgames.workers.dev";
+// ==========================================
+
+const qs = new URLSearchParams(location.search);
+const room = (qs.get("room") || "").toUpperCase();
+const streamer = (qs.get("s") || "").toLowerCase();
+const $ = (id) => document.getElementById(id);
+
+let voter;
+try {
+  voter = localStorage.getItem("br_voter");
+  if (!voter) { voter = crypto.randomUUID(); localStorage.setItem("br_voter", voter); }
+} catch (e) { voter = crypto.randomUUID(); }
+
+let lastRound = 0, myChoice = null, isOpen = false;
+
+async function call(action, body) {
+  // text/plain => CORS preflight nahi lagta
+  const r = await fetch(`${API}/r/${room}/${action}`, { method: "POST", body: JSON.stringify(body || {}) });
+  return r.json();
+}
+
+function render(st) {
+  if (st.round !== lastRound) { lastRound = st.round; myChoice = null; }
+  isOpen = !!st.open;
+  $("yes").disabled = $("no").disabled = !isOpen;
+  $("yes").classList.toggle("sel", myChoice === "yes");
+  $("no").classList.toggle("sel", myChoice === "no");
+  if (!room) $("status").textContent = "This link has no room code.";
+  else if (isOpen) $("status").textContent = myChoice
+    ? "You voted " + myChoice.toUpperCase() + ". You can change it until time is up."
+    : "Voting is OPEN. Pick one!";
+  else $("status").textContent = "Waiting for the next checkpoint...";
+  $("info").textContent = streamer ? "Streamer: " + streamer + "  |  Room " + room : "Room " + room;
+}
+
+async function refresh() {
+  if (!room) return render({ round: 0, open: false });
+  try { render(await call("state")); }
+  catch (e) { $("status").textContent = "Cannot reach the game. Retrying..."; }
+}
+
+async function vote(choice) {
+  if (!isOpen) return;
+  myChoice = choice;
+  try { render(await call("vote", { choice, voter })); } catch (e) {}
+}
+
+$("yes").addEventListener("click", () => vote("yes"));
+$("no").addEventListener("click", () => vote("no"));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+refresh();
+// 5s poll, tab hidden ho to band: free plan ke requests bachte hain
+setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+
+// ---- Ads (baad mein): paid streamers ke liye ad band ----
+(async function setupAds() {
+  try {
+    const paid = await (await fetch("paid.json", { cache: "no-store" })).json();
+    if (streamer && (paid.streamers || []).map((s) => s.toLowerCase()).includes(streamer)) return; // paid = ad-free
+  } catch (e) {}
+  // AdSense approve hone ke baad: $("ad-slot").hidden = false; aur uska ad code yahan lagana
+})();
+</script>
+</body>
+</html>
