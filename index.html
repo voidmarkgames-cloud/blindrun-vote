@@ -26,7 +26,7 @@
 <body>
 <main>
   <h1>BLINDRUN</h1>
-  <p class="q">Should the traps be <b>visible</b>?</p>
+  <p class="q">Should the traps at the <b>next checkpoint</b> be visible?</p>
   <div class="btns">
     <button id="yes" disabled>YES</button>
     <button id="no" disabled>NO</button>
@@ -52,7 +52,7 @@ try {
   if (!voter) { voter = crypto.randomUUID(); localStorage.setItem("br_voter", voter); }
 } catch (e) { voter = crypto.randomUUID(); }
 
-let lastRound = 0, myChoice = null, isOpen = false;
+let lastRound = 0, myChoice = null, isOpen = false, newVote = false;
 
 async function call(action, body) {
   // text/plain => CORS preflight nahi lagta
@@ -61,16 +61,16 @@ async function call(action, body) {
 }
 
 function render(st) {
-  if (st.round !== lastRound) { lastRound = st.round; myChoice = null; }
+  if (st.round !== lastRound) { newVote = lastRound !== 0 && !!st.open; lastRound = st.round; myChoice = null; }
   isOpen = !!st.open;
   $("yes").disabled = $("no").disabled = !isOpen;
   $("yes").classList.toggle("sel", myChoice === "yes");
   $("no").classList.toggle("sel", myChoice === "no");
   if (!room) $("status").textContent = "This link has no room code.";
   else if (isOpen) $("status").textContent = myChoice
-    ? "You voted " + myChoice.toUpperCase() + ". You can change it until time is up."
-    : "Voting is OPEN. Pick one!";
-  else $("status").textContent = "Waiting for the next checkpoint...";
+    ? "You voted " + myChoice.toUpperCase() + ". You can change it until voting closes."
+    : (newVote ? "New vote started! Pick one!" : "Voting is OPEN for the next checkpoint. Pick one!");
+  else $("status").textContent = "Voting is closed. Waiting for the next vote...";
   $("info").textContent = streamer ? "Streamer: " + streamer + "  |  Room " + room : "Room " + room;
 }
 
@@ -89,9 +89,10 @@ async function vote(choice) {
 $("yes").addEventListener("click", () => vote("yes"));
 $("no").addEventListener("click", () => vote("no"));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-refresh();
-// 5s poll, tab hidden ho to band: free plan ke requests bachte hain
-setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+// Vote khula ho to 3s, band ho to 6s. Tab hidden ho to poll band: free plan ke requests bachte hain
+(function loop() {
+  (document.hidden ? Promise.resolve() : refresh()).then(() => setTimeout(loop, isOpen ? 3000 : 6000));
+})();
 
 // ---- Ads (baad mein): paid streamers ke liye ad band ----
 (async function setupAds() {
