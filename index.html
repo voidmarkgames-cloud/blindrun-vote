@@ -1,267 +1,445 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BlindRun - Chat decides</title>
-<style>
-  :root { --bg:#14110f; --fg:#f2e9dc; --dim:#9a8f80; --yes:#3f9b4f; --no:#b0382f; --sel:#f2c14e; --card:#1e1a17; --line:#332d28; }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
-         background:var(--bg); color:var(--fg); font-family:system-ui,Segoe UI,Roboto,sans-serif; }
-  main { width:100%; max-width:420px; padding:24px 16px; text-align:center; }
-  h1 { margin:0 0 4px; letter-spacing:.08em; }
-  .who { margin:0 0 18px; color:var(--dim); font-size:.9rem; min-height:1.3em; }
-  .who b { color:var(--fg); }
-  .q { font-size:1.25rem; margin:8px 0 6px; }
-  .sub { margin:0 0 22px; color:var(--dim); font-size:.9rem; }
-  .sub .y { color:#6fcf7f; } .sub .n { color:#e0675d; }
-  .btns { display:flex; gap:12px; }
-  button { font-family:inherit; }
-  .btns button { flex:1; padding:28px 0; font-size:1.6rem; font-weight:700; color:#fff; border:3px solid transparent;
-           border-radius:14px; cursor:pointer; }
-  #yes { background:var(--yes); } #no { background:var(--no); }
-  .btns button:disabled { opacity:.35; cursor:not-allowed; }
-  .btns button.sel { border-color:var(--sel); box-shadow:0 0 0 3px rgba(242,193,78,.35); }
-  #status { margin:20px 0 4px; min-height:3em; }
-  .small { color:var(--dim); font-size:.85rem; }
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
-  #switcher { margin-top:26px; padding-top:18px; border-top:1px solid var(--line); }
-  .linkbtn { background:none; border:0; color:var(--sel); font-size:.95rem; cursor:pointer; padding:8px; text-decoration:underline; }
-  #switchPanel { margin-top:10px; text-align:left; }
-  #joinForm { display:flex; gap:8px; }
-  #roomInput { flex:1; min-width:0; padding:12px; font-size:16px; border-radius:10px; border:1px solid var(--line);
-               background:var(--card); color:var(--fg); }
-  #joinForm button { padding:0 18px; font-size:1rem; font-weight:700; border:0; border-radius:10px;
-                     background:var(--sel); color:#1a1408; cursor:pointer; }
-  #joinMsg { min-height:1.3em; margin:8px 2px 4px; }
-  #joinMsg.err { color:#e0675d; }
-  #recent { list-style:none; margin:6px 0 0; padding:0; }
-  #recent li { display:flex; gap:6px; margin-top:8px; }
-  #recent .go { flex:1; text-align:left; padding:12px 14px; border-radius:10px; border:1px solid var(--line);
-                background:var(--card); color:var(--fg); font-size:1rem; cursor:pointer; }
-  #recent .go.cur { border-color:var(--sel); }
-  #recent .go span { color:var(--dim); font-size:.85rem; margin-left:6px; }
-  #recent .del { width:44px; border-radius:10px; border:1px solid var(--line); background:var(--card);
-                 color:var(--dim); font-size:1.1rem; cursor:pointer; }
-  #ad-slot { margin-top:24px; min-height:90px; }
-</style>
-</head>
-<body>
-<main>
-  <h1>BLINDRUN</h1>
-  <p id="who" class="who"></p>
+public class CheckpointVote : MonoBehaviour
+{
+    public static CheckpointVote Instance { get; private set; }
 
-  <p class="q">Should the traps stay <b>visible</b>?</p>
-  <p class="sub"><b class="y">YES</b> = always visible &nbsp;·&nbsp; <b class="n">NO</b> = only 5 seconds</p>
-  <div class="btns">
-    <button id="yes" disabled>YES</button>
-    <button id="no" disabled>NO</button>
-  </div>
-  <p id="status">Connecting...</p>
+    [Header("Refs")]
+    [SerializeField] TrapVisibility traps;
+    [SerializeField] GameObject votePanel;
+    [SerializeField] TMP_Text linkText;
+    [SerializeField] TMP_Text countsText;
+    [SerializeField] TMP_Text timerText;
 
-  <section id="switcher">
-    <button id="toggleSwitch" class="linkbtn" type="button">Watching a different stream? Switch</button>
-    <div id="switchPanel" hidden>
-      <form id="joinForm" autocomplete="off">
-        <input id="roomInput" type="text" inputmode="text" autocapitalize="characters" spellcheck="false"
-               placeholder="Room code or vote link" aria-label="Room code or vote link">
-        <button type="submit">Join</button>
-      </form>
-      <p id="joinMsg" class="small">Type the 5-letter room code shown on the stream, or paste its vote link.</p>
-      <ul id="recent"></ul>
-    </div>
-  </section>
+    [Header("Timing")]
+    [SerializeField] float revoteSeconds = 15f;
+    [SerializeField] float pollSeconds = 1.5f;
 
-  <p id="info" class="small"></p>
-  <div id="ad-slot" hidden></div>
-</main>
+    [Header("Vote HUD")]
+    [SerializeField] TMP_FontAsset hudFont;
+    [SerializeField] VoteHudAnchor hudCorner = VoteHudAnchor.TopCenter;
+    [SerializeField] Vector2 hudOffset = new Vector2(0f, 6f);
+    [SerializeField] float hudSize = 1f;
 
-<script>
-// ====== YAHAN APNA WORKER URL DAALNA ======
-const API = "https://blindrun-vote.voidmarkgames.workers.dev";
-// ==========================================
+    readonly Dictionary<Checkpoint, bool> decisions = new Dictionary<Checkpoint, bool>();
+    readonly Dictionary<Checkpoint, int> cpYesVotes = new Dictionary<Checkpoint, int>();
+    readonly Dictionary<Checkpoint, int> cpNoVotes = new Dictionary<Checkpoint, int>();
+    readonly Dictionary<Checkpoint, int> order = new Dictionary<Checkpoint, int>();
 
-const qs = new URLSearchParams(location.search);
-let room = (qs.get("room") || "").toUpperCase();
-let streamer = (qs.get("s") || "").toLowerCase();
-const $ = (id) => document.getElementById(id);
+    RoomState latest = new RoomState();
+    Checkpoint lastCp;
+    Checkpoint voteTarget;
+    Checkpoint revoteCp;
+    bool roundOpen, opening, revoting, polling, wasOn;
+    float revoteLeft, noticeLeft;
+    string notice = "";
+    Coroutine openCo, revoteCo;
+    GUIStyle big;
+    VoteHud hud;
 
-let voter;
-try {
-  voter = localStorage.getItem("br_voter");
-  if (!voter) { voter = crypto.randomUUID(); localStorage.setItem("br_voter", voter); }
-} catch (e) { voter = crypto.randomUUID(); }
+    static bool StreamOn()
+    {
+#if PORTAL
+        return false;
+#else
+        return StreamSettings.Enabled;
+#endif
+    }
 
-let lastRound = 0, isOpen = false, newVote = false;
-const choices = {};                       // "ROOM:round" -> "yes" / "no" (stream badalne par bhi yaad rahe)
-const myChoice = () => choices[room + ":" + lastRound] || null;
-const ROOM_RE = /^[A-HJ-NP-Z2-9]{5}$/;    // game ke room code ka alphabet (I, O, 0, 1 nahi)
+    void Awake()
+    {
+        Instance = this;
+        if (votePanel) votePanel.SetActive(false);
+        else
+        {
+            hud = GetComponent<VoteHud>();
+            if (!hud) hud = gameObject.AddComponent<VoteHud>();
+            hud.Configure(hudFont, hudCorner, hudSize, hudOffset, false);
+        }
+    }
 
-// ---------------------------------------------------------------- recent streams (localStorage)
-function loadRecent() {
-  try { const a = JSON.parse(localStorage.getItem("br_recent") || "[]"); return Array.isArray(a) ? a : []; }
-  catch (e) { return []; }
+    void OnEnable() { StartCoroutine(PollLoop()); }
+
+    void OnDisable()
+    {
+        ResetVoteState();
+        if (traps) traps.SetAlwaysVisible(false);
+    }
+
+    void OnDestroy() { if (Instance == this) Instance = null; }
+
+    public void Begin(Checkpoint cp, Action onResolved)
+    {
+        lastCp = cp;
+
+        if (!StreamOn())
+        {
+            if (traps) traps.SetAlwaysVisible(false);
+            if (onResolved != null) onResolved();
+            return;
+        }
+
+        bool hadOpenRound = roundOpen;
+        if (revoting) AbortRevote(false);
+
+        bool always = false;
+        bool known;
+        if (voteTarget == cp)
+        {
+            if (roundOpen)
+            {
+                always = latest.yes > latest.no;
+                decisions[cp] = always;
+                cpYesVotes[cp] = latest.yes;
+                cpNoVotes[cp] = latest.no;
+            }
+            ResetVoteState();
+        }
+        else if (decisions.TryGetValue(cp, out known))
+        {
+            always = known;
+        }
+
+        ApplySection(cp, always);
+        if (onResolved != null) onResolved();
+
+        bool nextVoteActive = StartVoteForNextOf(cp);
+        if (!nextVoteActive && hadOpenRound && isActiveAndEnabled)
+        {
+            StartCoroutine(PollApi.CloseRound(r => { }));
+        }
+    }
+
+    bool StartVoteForNextOf(Checkpoint cp)
+    {
+        Checkpoint target = cp.nextCheckpoint;
+        if (target == null || cp.isFinalCheckpoint || decisions.ContainsKey(target))
+        {
+            if (voteTarget != null) EndRound();
+            return false;
+        }
+
+        if (voteTarget == target && (roundOpen || opening))
+            return true;
+
+        ResetVoteState();
+        voteTarget = target;
+        openCo = StartCoroutine(OpenFor(target));
+        return true;
+    }
+
+    IEnumerator OpenFor(Checkpoint target)
+    {
+        opening = true;
+        bool ok = false;
+        yield return StartCoroutine(PollApi.OpenRound(Index(target), false, o => ok = o));
+        opening = false;
+        if (voteTarget != target) yield break;
+
+        if (!ok)
+        {
+            voteTarget = null;
+            yield break;
+        }
+        latest = new RoomState();
+        roundOpen = true;
+    }
+
+    public void RequestRevote()
+    {
+        if (!StreamOn() || lastCp == null || opening || revoting) return;
+        revoteCo = StartCoroutine(Revote(lastCp));
+    }
+
+    IEnumerator Revote(Checkpoint cp)
+    {
+        if (openCo != null) StopCoroutine(openCo);
+        openCo = null;
+        voteTarget = null;
+        revoting = true;
+        revoteCp = cp;
+
+        bool ok = false;
+        yield return StartCoroutine(PollApi.OpenRound(Index(cp), true, o => ok = o));
+        if (!ok)
+        {
+            revoting = false; revoteCp = null; revoteCo = null;
+            yield break;
+        }
+
+        latest = new RoomState();
+        roundOpen = true;
+        revoteLeft = revoteSeconds;
+        while (revoteLeft > 0f)
+        {
+            revoteLeft -= Time.unscaledDeltaTime;
+            yield return null;
+        }
+
+        RoomState s = null;
+        yield return StartCoroutine(PollApi.CloseRound(r => s = r));
+        if (s == null) s = latest;
+
+        bool always = s.yes > s.no;
+        decisions[cp] = always;
+        cpYesVotes[cp] = s.yes;
+        cpNoVotes[cp] = s.no;
+        ApplySection(cp, always);
+
+        notice = "RE-VOTE DONE";
+        noticeLeft = 2.5f;
+
+        roundOpen = false; revoting = false; revoteCp = null;
+        voteTarget = null;
+        latest = new RoomState();
+        revoteCo = null;
+
+        StartVoteForNextOf(cp);
+    }
+
+    void AbortRevote(bool closeRemote)
+    {
+        if (revoteCo != null) StopCoroutine(revoteCo);
+        revoteCo = null;
+        revoting = false;
+        revoteCp = null;
+        bool wasOpen = roundOpen;
+        roundOpen = false;
+        latest = new RoomState();
+        if (closeRemote && wasOpen && isActiveAndEnabled)
+            StartCoroutine(PollApi.CloseRound(r => { }));
+    }
+
+    void ApplySection(Checkpoint cp, bool always)
+    {
+        if (!traps) return;
+        if (!always || cp == null) { traps.SetAlwaysVisible(false); return; }
+        float x0 = cp.transform.position.x;
+        float x1 = cp.nextCheckpoint != null ? cp.nextCheckpoint.transform.position.x : x0 + 1000f;
+        traps.SetAlwaysVisible(true, x0, x1);
+    }
+
+    void ResetVoteState()
+    {
+        if (openCo != null) StopCoroutine(openCo);
+        if (revoteCo != null) StopCoroutine(revoteCo);
+        openCo = null; revoteCo = null;
+        voteTarget = null; revoteCp = null;
+        roundOpen = false; opening = false; revoting = false;
+        latest = new RoomState();
+    }
+
+    void EndRound()
+    {
+        bool wasOpen = roundOpen;
+        ResetVoteState();
+        if (wasOpen && isActiveAndEnabled) StartCoroutine(PollApi.CloseRound(r => { }));
+    }
+
+    IEnumerator PollLoop()
+    {
+        while (true)
+        {
+            yield return new WaitForSecondsRealtime(pollSeconds);
+            if (roundOpen && !polling) StartCoroutine(PollOnce());
+        }
+    }
+
+    IEnumerator PollOnce()
+    {
+        polling = true;
+        yield return StartCoroutine(PollApi.GetState(r =>
+        {
+            if (r != null && string.IsNullOrEmpty(r.error) && roundOpen) latest = r;
+        }));
+        polling = false;
+    }
+
+    static bool RevotePressed()
+    {
+#if ENABLE_INPUT_SYSTEM
+        Keyboard kb = Keyboard.current;
+        return kb != null && kb.vKey.wasPressedThisFrame;
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        return Input.GetKeyDown(KeyCode.V);
+#else
+        return false;
+#endif
+    }
+
+    static bool TypingInField()
+    {
+        var es = UnityEngine.EventSystems.EventSystem.current;
+        if (es == null || es.currentSelectedGameObject == null) return false;
+        var f = es.currentSelectedGameObject.GetComponent<TMP_InputField>();
+        return f != null && f.isFocused;
+    }
+
+    int Index(Checkpoint c)
+    {
+        if (c == null) return 0;
+        int i;
+        if (!order.TryGetValue(c, out i))
+        {
+            BuildOrder();
+            order.TryGetValue(c, out i);
+        }
+        return i;
+    }
+
+    void BuildOrder()
+    {
+        order.Clear();
+        var all = FindObjectsByType<Checkpoint>(FindObjectsSortMode.None);
+        var nexts = new HashSet<Checkpoint>();
+        foreach (var cp in all)
+            if (cp.nextCheckpoint != null) nexts.Add(cp.nextCheckpoint);
+
+        foreach (var head in all)
+        {
+            if (nexts.Contains(head)) continue;
+            int n = 1;
+            Checkpoint cur = head;
+            while (cur != null && !order.ContainsKey(cur))
+            {
+                order[cur] = n++;
+                cur = cur.nextCheckpoint;
+            }
+        }
+    }
+
+    string Num(Checkpoint c)
+    {
+        int i = Index(c);
+        return i > 0 ? i.ToString() : "?";
+    }
+
+    int GetPresentYesVotes()
+    {
+        if (revoting && revoteCp == lastCp)
+            return latest.yes;
+        if (lastCp != null && cpYesVotes.TryGetValue(lastCp, out int y))
+            return y;
+        return 0;
+    }
+
+    int GetPresentNoVotes()
+    {
+        if (revoting && revoteCp == lastCp)
+            return latest.no;
+        if (lastCp != null && cpNoVotes.TryGetValue(lastCp, out int n))
+            return n;
+        return 0;
+    }
+
+    string TitleLine()
+    {
+        if (revoting && revoteCp != null)
+            return "RE-VOTE: CHECKPOINT " + Num(revoteCp) + "   " + StreamSettings.DisplayUrl;
+        if (lastCp != null)
+            return "CHECKPOINT " + Num(lastCp) + "   " + StreamSettings.DisplayUrl;
+        return StreamSettings.DisplayUrl;
+    }
+
+    string StatusLine()
+    {
+        if (lastCp == null) return "";
+        bool always;
+        decisions.TryGetValue(lastCp, out always);
+        return "CHECKPOINT " + Num(lastCp) + ": " + (always ? "TRAPS VISIBLE" : "TRAPS 5s")
+             + "   YES " + GetPresentYesVotes();
+    }
+
+    VoteHudData BuildHud(bool show)
+    {
+        var d = new VoteHudData();
+        d.visible = show;
+        if (!show) return d;
+
+        d.roundOpen = roundOpen;
+        d.revoting = revoting;
+        d.yes = GetPresentYesVotes();
+        d.no = GetPresentNoVotes();
+        d.revoteLeft = revoteLeft;
+        d.notice = noticeLeft > 0f ? notice : "";
+        d.url = StreamSettings.DisplayUrl;
+        d.fullUrl = StreamSettings.VoteUrl;
+
+        if (revoting && revoteCp != null) d.cp = Num(revoteCp);
+        else if (voteTarget != null) d.cp = Num(voteTarget);
+        else d.cp = "?";
+
+        d.statusCp = lastCp != null ? Num(lastCp) : "?";
+        bool always = false;
+        if (lastCp != null) decisions.TryGetValue(lastCp, out always);
+        d.statusAlways = always;
+        return d;
+    }
+
+    string CountsLine()
+    {
+        if (revoting)
+            return "RE-VOTE " + Mathf.CeilToInt(Mathf.Max(revoteLeft, 0f)) + "s    YES " + GetPresentYesVotes();
+        if (!string.IsNullOrEmpty(notice) && noticeLeft > 0f)
+            return notice;
+        return "YES " + GetPresentYesVotes() + "      [V] re-vote this checkpoint";
+    }
+
+    void Update()
+    {
+        bool on = StreamOn();
+        if (on != wasOn)
+        {
+            wasOn = on;
+            if (on)
+            {
+                if (lastCp != null) StartVoteForNextOf(lastCp);
+            }
+            else
+            {
+                EndRound();
+                decisions.Clear();
+                cpYesVotes.Clear();
+                cpNoVotes.Clear();
+                if (traps) traps.SetAlwaysVisible(false);
+            }
+        }
+
+        if (on && RevotePressed() && !TypingInField()) RequestRevote();
+        if (noticeLeft > 0f) noticeLeft -= Time.unscaledDeltaTime;
+
+        bool show = on && (lastCp != null || roundOpen || noticeLeft > 0f);
+        if (hud) hud.Apply(BuildHud(show));
+        if (votePanel && votePanel.activeSelf != show) votePanel.SetActive(show);
+        if (!show) return;
+
+        if (linkText) linkText.text = TitleLine() + "\n" + StatusLine();
+        if (countsText) countsText.text = CountsLine();
+        if (timerText) timerText.text = revoting ? Mathf.CeilToInt(Mathf.Max(revoteLeft, 0f)).ToString() : "";
+    }
+
+    void OnGUI()
+    {
+        if (hud || votePanel || !StreamOn() || !(lastCp != null || roundOpen || noticeLeft > 0f)) return;
+        if (big == null)
+        {
+            big = new GUIStyle(GUI.skin.label);
+            big.fontSize = 22;
+            big.fontStyle = FontStyle.Bold;
+            big.alignment = TextAnchor.MiddleCenter;
+            big.wordWrap = true;
+            big.normal.textColor = Color.white;
+        }
+
+        Rect r = new Rect(Screen.width * 0.25f, 10f, Screen.width * 0.5f, 90f);
+        GUI.Box(r, "");
+        GUI.Label(r, TitleLine() + "\n" + StatusLine() + "\n" + CountsLine(), big);
+    }
 }
-function saveRecent(list) { try { localStorage.setItem("br_recent", JSON.stringify(list.slice(0, 6))); } catch (e) {} }
-function rememberCurrent() {
-  if (!room) return;
-  const list = loadRecent().filter((r) => r.room !== room);
-  list.unshift({ room, s: streamer });
-  saveRecent(list);
-}
-function renderRecent() {
-  const ul = $("recent");
-  ul.textContent = "";
-  for (const r of loadRecent()) {
-    const li = document.createElement("li");
-    const go = document.createElement("button");
-    go.type = "button";
-    go.className = "go" + (r.room === room ? " cur" : "");
-    go.textContent = r.s ? r.s : "Stream";
-    const sp = document.createElement("span");
-    sp.textContent = "Room " + r.room;
-    go.appendChild(sp);
-    go.addEventListener("click", () => switchTo(r.room, r.s));
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "del";
-    del.textContent = "×";
-    del.setAttribute("aria-label", "Remove");
-    del.addEventListener("click", () => { saveRecent(loadRecent().filter((x) => x.room !== r.room)); renderRecent(); });
-    li.append(go, del);
-    ul.appendChild(li);
-  }
-}
-
-// ---------------------------------------------------------------- api
-async function call(action, body) {
-  // text/plain => CORS preflight nahi lagta
-  const r = await fetch(`${API}/r/${room}/${action}`, { method: "POST", body: JSON.stringify(body || {}) });
-  return r.json();
-}
-
-function renderWho() {
-  const w = $("who");
-  w.textContent = "";
-  if (!room) { w.textContent = "No stream selected"; return; }
-  w.append("Watching ");
-  const b = document.createElement("b");
-  b.textContent = streamer ? streamer : "a stream";
-  w.append(b, " · Room " + room);
-}
-
-function render(st) {
-  if (st.round !== lastRound) { newVote = lastRound !== 0 && !!st.open; lastRound = st.round; }
-  isOpen = !!st.open;
-  const mine = myChoice();
-  $("yes").disabled = $("no").disabled = !isOpen;
-  $("yes").classList.toggle("sel", mine === "yes");
-  $("no").classList.toggle("sel", mine === "no");
-  if (!room) $("status").textContent = "Enter the room code shown on the stream.";
-  else if (isOpen) $("status").textContent = mine
-    ? "You voted " + mine.toUpperCase() + ". You can change it until voting closes."
-    : (newVote ? "New vote started! Pick one!" : "Voting is OPEN. Pick one!");
-  else $("status").textContent = "Voting is closed. Waiting for the next vote...";
-  renderWho();
-}
-
-async function refresh() {
-  if (!room) return render({ round: 0, open: false });
-  const my = room;
-  try {
-    const st = await call("state");
-    if (my === room) render(st);          // beech mein stream badal gayi to purana jawab ignore
-  } catch (e) {
-    if (my === room) $("status").textContent = "Cannot reach the game. Retrying...";
-  }
-}
-
-async function vote(choice) {
-  if (!isOpen || !room) return;
-  const my = room;
-  choices[room + ":" + lastRound] = choice;
-  render({ round: lastRound, open: true });
-  try {
-    const st = await call("vote", { choice, voter });
-    if (my === room) render(st);
-  } catch (e) {}
-}
-
-// ---------------------------------------------------------------- switch stream
-function parseJoin(text) {
-  const t = (text || "").trim();
-  if (!t) return null;
-  if (/room=/i.test(t)) {
-    try {
-      const u = new URL(t.includes("://") ? t : "https://x/" + t.replace(/^\/+/, ""));
-      const code = (u.searchParams.get("room") || "").toUpperCase();
-      return { room: code, s: (u.searchParams.get("s") || "").toLowerCase() };
-    } catch (e) { return { room: "", s: "" }; }
-  }
-  return { room: t.replace(/[^A-Za-z0-9]/g, "").toUpperCase(), s: "" };
-}
-
-function switchTo(newRoom, newStreamer) {
-  room = newRoom;
-  streamer = newStreamer || "";
-  lastRound = 0; isOpen = false; newVote = false;
-  const u = new URL(location.href);
-  u.searchParams.set("room", room);
-  if (streamer) u.searchParams.set("s", streamer); else u.searchParams.delete("s");
-  try { history.replaceState(null, "", u); } catch (e) {}
-  rememberCurrent();
-  renderRecent();
-  $("yes").disabled = $("no").disabled = true;
-  $("yes").classList.remove("sel"); $("no").classList.remove("sel");
-  $("status").textContent = "Connecting...";
-  renderWho();
-  $("switchPanel").hidden = true;
-  refresh();
-}
-
-$("toggleSwitch").addEventListener("click", () => {
-  const p = $("switchPanel");
-  p.hidden = !p.hidden;
-  if (!p.hidden) { renderRecent(); $("roomInput").focus(); }
-});
-
-$("joinForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const j = parseJoin($("roomInput").value);
-  const msg = $("joinMsg");
-  if (!j || !ROOM_RE.test(j.room)) {
-    msg.className = "small err";
-    msg.textContent = "That doesn't look right. Room codes are 5 characters, like 7UP35.";
-    return;
-  }
-  msg.className = "small";
-  msg.textContent = "Type the 5-letter room code shown on the stream, or paste its vote link.";
-  $("roomInput").value = "";
-  switchTo(j.room, j.s);
-});
-
-$("yes").addEventListener("click", () => vote("yes"));
-$("no").addEventListener("click", () => vote("no"));
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-
-// ---------------------------------------------------------------- start
-rememberCurrent();
-renderWho();
-if (!room) { $("switchPanel").hidden = false; renderRecent(); }
-// Vote khula ho to 3s, band ho to 6s. Tab hidden ho to poll band: free plan ke requests bachte hain
-(function loop() {
-  (document.hidden ? Promise.resolve() : refresh()).then(() => setTimeout(loop, isOpen ? 3000 : 6000));
-})();
-
-// ---- Ads (baad mein): paid streamers ke liye ad band ----
-(async function setupAds() {
-  try {
-    const paid = await (await fetch("paid.json", { cache: "no-store" })).json();
-    if (streamer && (paid.streamers || []).map((s) => s.toLowerCase()).includes(streamer)) return; // paid = ad-free
-  } catch (e) {}
-  // AdSense approve hone ke baad: $("ad-slot").hidden = false; aur uska ad code yahan lagana
-})();
-</script>
-</body>
-</html>
