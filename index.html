@@ -33,7 +33,9 @@
   .tally .y { color:#6fcf7f; }
   .tally .n { color:#e0675d; }
   #status { margin:10px 0 0; min-height:2.4em; color:var(--dim); font-size:.95rem; }
-  #joinBox { margin-top:22px; padding-top:16px; border-top:1px solid var(--line); }
+  #switcher { margin-top:20px; padding-top:16px; border-top:1px solid var(--line); }
+  .linkbtn { background:none; border:0; color:var(--sel); font-size:.95rem; cursor:pointer; padding:6px 10px; text-decoration:underline; }
+  #joinBox { margin-top:12px; }
   #joinForm { display:flex; gap:8px; }
   #roomInput { flex:1; min-width:0; padding:12px; font-size:16px; border-radius:10px;
                border:1px solid var(--line); background:var(--card); color:var(--fg); }
@@ -58,13 +60,16 @@
   <p id="tally" class="tally"></p>
   <p id="status">Connecting...</p>
 
-  <section id="joinBox" hidden>
-    <form id="joinForm" autocomplete="off">
-      <input id="roomInput" type="text" inputmode="text" autocapitalize="characters" spellcheck="false"
-             placeholder="5-letter room code" aria-label="Room code">
-      <button type="submit">Join</button>
-    </form>
-    <p id="joinMsg">Enter the 5-letter room code shown on stream.</p>
+  <section id="switcher">
+    <button id="toggleJoin" class="linkbtn" type="button">Switch room</button>
+    <div id="joinBox" hidden>
+      <form id="joinForm" autocomplete="off">
+        <input id="roomInput" type="text" inputmode="text" autocapitalize="characters" spellcheck="false"
+               placeholder="5-letter room code or link" aria-label="Room code or link">
+        <button type="submit">Join</button>
+      </form>
+      <p id="joinMsg">Enter the 5-letter room code shown on stream.</p>
+    </div>
   </section>
 </main>
 
@@ -202,25 +207,53 @@ async function vote(choice) {
   } catch (e) {}
 }
 
+function parseJoin(text) {
+  const t = (text || "").trim();
+  if (!t) return null;
+  if (/room=/i.test(t)) {
+    try {
+      const u = new URL(t.includes("://") ? t : "https://x/" + t.replace(/^\/+/, ""));
+      return {
+        room: (u.searchParams.get("room") || "").toUpperCase(),
+        s: (u.searchParams.get("s") || "").toLowerCase()
+      };
+    } catch (e) {
+      return { room: "", s: "" };
+    }
+  }
+  return { room: t.replace(/[^A-Za-z0-9]/g, "").toUpperCase(), s: "" };
+}
+
+$("toggleJoin").addEventListener("click", () => {
+  const box = $("joinBox");
+  box.hidden = !box.hidden;
+  if (!box.hidden) $("roomInput").focus();
+});
+
 $("joinForm").addEventListener("submit", (e) => {
   e.preventDefault();
-  const code = ($("roomInput").value || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const parsed = parseJoin($("roomInput").value);
   const msg = $("joinMsg");
-  if (!ROOM_RE.test(code)) {
+  if (!parsed || !ROOM_RE.test(parsed.room)) {
     msg.className = "err";
     msg.textContent = "Room codes are 5 characters, like 7UP35.";
     return;
   }
-  room = code;
+  room = parsed.room;
+  streamer = parsed.s;
   lastRound = 0;
   isOpen = false;
   newVote = false;
   const u = new URL(location.href);
   u.searchParams.set("room", room);
+  if (streamer) u.searchParams.set("s", streamer); else u.searchParams.delete("s");
   try { history.replaceState(null, "", u); } catch (err) {}
   $("joinBox").hidden = true;
   msg.className = "";
+  msg.textContent = "Enter the 5-letter room code shown on stream.";
   $("roomInput").value = "";
+  $("status").textContent = "Connecting...";
+  renderWho();
   refresh();
 });
 
