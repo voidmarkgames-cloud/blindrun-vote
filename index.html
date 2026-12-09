@@ -65,21 +65,24 @@
     <div id="joinBox" hidden>
       <form id="joinForm" autocomplete="off">
         <input id="roomInput" type="text" inputmode="text" autocapitalize="characters" spellcheck="false"
-               placeholder="5-letter room code or link" aria-label="Room code or link">
+               placeholder="Room code or link" aria-label="Room code or link">
         <button type="submit">Join</button>
       </form>
-      <p id="joinMsg">Enter the 5-letter room code shown on stream.</p>
+      <p id="joinMsg">Enter the room code shown on stream.</p>
     </div>
   </section>
 </main>
 
 <script>
-const API = "https://blindrun-vote.voidmarkgames.workers.dev";
+const MAIN_API = "https://blindrun-vote.voidmarkgames.workers.dev";
+const DEMO_API = "https://blindrun-demo.trialf819.workers.dev";
+const apiFor = (code) => (code.startsWith("DEMO") && code.length >= 8) ? DEMO_API : MAIN_API;
+
 const qs = new URLSearchParams(location.search);
 let room = (qs.get("room") || "").toUpperCase();
 let streamer = (qs.get("s") || "").toLowerCase();
 const $ = (id) => document.getElementById(id);
-const ROOM_RE = /^[A-HJ-NP-Z2-9]{5}$/;
+const ROOM_RE = /^([A-HJ-NP-Z2-9]{5}|DEMO[A-Z0-9]{4,5})$/;
 
 let voter;
 try {
@@ -101,7 +104,7 @@ const choices = {};
 const myChoice = () => choices[room + ":" + lastRound] || null;
 
 async function call(action, body) {
-  const r = await fetch(`${API}/r/${room}/${action}`, {
+  const r = await fetch(`${apiFor(room)}/r/${room}/${action}`, {
     method: "POST",
     body: JSON.stringify(body || {})
   });
@@ -236,7 +239,7 @@ $("joinForm").addEventListener("submit", (e) => {
   const msg = $("joinMsg");
   if (!parsed || !ROOM_RE.test(parsed.room)) {
     msg.className = "err";
-    msg.textContent = "Room codes are 5 characters, like 7UP35.";
+    msg.textContent = "Enter a valid room code, like 7UP35 or DEMO7UP35.";
     return;
   }
   room = parsed.room;
@@ -250,7 +253,7 @@ $("joinForm").addEventListener("submit", (e) => {
   try { history.replaceState(null, "", u); } catch (err) {}
   $("joinBox").hidden = true;
   msg.className = "";
-  msg.textContent = "Enter the 5-letter room code shown on stream.";
+  msg.textContent = "Enter the room code shown on stream.";
   $("roomInput").value = "";
   $("status").textContent = "Connecting...";
   renderWho();
